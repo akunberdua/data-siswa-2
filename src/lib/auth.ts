@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import dbConnect from './mongodb';
 import User from './models/User';
 import OTP from './models/OTP';
+import { checkRateLimit } from './security';
 
 const adminEmails = (process.env.ADMIN_EMAILS || '')
   .split(',')
@@ -20,11 +21,24 @@ export const authOptions: NextAuthOptions = {
         password: { label: 'Password', type: 'password' },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
+        if (
+          typeof credentials?.email !== 'string' ||
+          typeof credentials?.password !== 'string' ||
+          !credentials.email.trim() ||
+          !credentials.password
+        ) {
           throw new Error('Email dan password wajib diisi');
         }
 
         const email = credentials.email.trim().toLowerCase();
+
+        const loginLimit = checkRateLimit(`login:${email}`, 10, 10 * 60 * 1000);
+        if (!loginLimit.allowed) {
+          throw new Error(
+            `Terlalu banyak percobaan login. Coba lagi dalam ${loginLimit.retryAfterSec} detik.`
+          );
+        }
+
         await dbConnect();
 
         const user = await User.findOne({ email });
@@ -58,25 +72,43 @@ export const authOptions: NextAuthOptions = {
         otp: { label: 'Kode OTP', type: 'text' },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.otp) {
-          throw new Error('Email dan kode OTP wajib diisi');
+        if (
+          typeof credentials?.email !== 'string' ||
+          typeof credentials?.otp !== 'string' ||
+          !credentials.email.trim() ||
+          !/^\d{6}$/.test(credentials.otp.trim())
+        ) {
+          throw new Error('Email dan kode OTP 6 digit wajib diisi');
         }
 
         const email = credentials.email.trim().toLowerCase();
+        const code = credentials.otp.trim();
+
         await dbConnect();
 
-        const otpRecord = await OTP.findOne({
+        const latestOtp = await OTP.findOne({
           email,
-          code: credentials.otp.trim(),
+          verified: false,
           expiresAt: { $gt: new Date() },
         }).sort({ createdAt: -1 });
 
-        if (!otpRecord) {
+        if (!latestOtp) {
           throw new Error('Kode OTP tidak valid atau sudah kadaluarsa');
         }
 
-        otpRecord.verified = true;
-        await otpRecord.save();
+        if ((latestOtp.attempts || 0) >= 5) {
+          await OTP.deleteOne({ _id: latestOtp._id });
+          throw new Error('Terlalu banyak percobaan salah. Minta kode OTP baru.');
+        }
+
+        if (latestOtp.code !== code) {
+          latestOtp.attempts = (latestOtp.attempts || 0) + 1;
+          await latestOtp.save();
+          throw new Error('Kode OTP salah');
+        }
+
+        latestOtp.verified = true;
+        await latestOtp.save();
 
         const isAdmin = adminEmails.includes(email);
         const user = await User.findOne({ email });

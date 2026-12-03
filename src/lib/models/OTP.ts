@@ -5,20 +5,26 @@ export interface IOTP extends Document {
   code: string;
   expiresAt: Date;
   verified: boolean;
+  attempts: number;
   createdAt: Date;
 }
 
 const OTPSchema = new Schema<IOTP>(
   {
-    email: { type: String, required: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
     code: { type: String, required: true },
     expiresAt: { type: Date, required: true },
     verified: { type: Boolean, default: false },
+    attempts: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
 
 // Auto-delete expired OTPs
 OTPSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+if (mongoose.models.OTP && !mongoose.models.OTP.schema.paths.attempts) {
+  delete mongoose.models.OTP;
+}
 
 export default mongoose.models.OTP || mongoose.model<IOTP>('OTP', OTPSchema);

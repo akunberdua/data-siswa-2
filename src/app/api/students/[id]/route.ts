@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/mongodb';
 import Student from '@/lib/models/Student';
+import { requireAdmin, isValidObjectId } from '@/lib/security';
 
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await context.params;
-    await dbConnect();
+    const auth = await requireAdmin();
+    if (auth.error) return auth.error;
 
+    const { id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ error: 'ID siswa tidak valid' }, { status: 400 });
+    }
+
+    await dbConnect();
     const student = await Student.findById(id).lean();
     if (!student) {
       return NextResponse.json({ error: 'Data siswa tidak ditemukan' }, { status: 404 });
@@ -27,9 +34,16 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const auth = await requireAdmin();
+    if (auth.error) return auth.error;
+
     const { id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ error: 'ID siswa tidak valid' }, { status: 400 });
+    }
+
     const body = await request.json();
-    const { statusVerifikasi } = body;
+    const statusVerifikasi = body?.statusVerifikasi;
 
     const allowedStatuses = [
       'Belum Diverifikasi',
@@ -38,7 +52,7 @@ export async function PATCH(
       'Tidak Valid',
     ];
 
-    if (!allowedStatuses.includes(statusVerifikasi)) {
+    if (typeof statusVerifikasi !== 'string' || !allowedStatuses.includes(statusVerifikasi)) {
       return NextResponse.json(
         { error: 'Status verifikasi tidak valid' },
         { status: 400 }
@@ -75,9 +89,15 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const { id } = await context.params;
-    await dbConnect();
+    const auth = await requireAdmin();
+    if (auth.error) return auth.error;
 
+    const { id } = await context.params;
+    if (!isValidObjectId(id)) {
+      return NextResponse.json({ error: 'ID siswa tidak valid' }, { status: 400 });
+    }
+
+    await dbConnect();
     const deleted = await Student.findByIdAndDelete(id);
     if (!deleted) {
       return NextResponse.json({ error: 'Data siswa tidak ditemukan' }, { status: 404 });

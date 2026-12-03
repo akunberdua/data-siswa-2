@@ -4,6 +4,7 @@ import dbConnect from '@/lib/mongodb';
 import User from '@/lib/models/User';
 import OTP from '@/lib/models/OTP';
 import { generateOTP, sendOTPEmail } from '@/lib/email';
+import { checkRateLimit, getClientIp, asCleanString } from '@/lib/security';
 
 const adminEmails = (process.env.ADMIN_EMAILS || '')
   .split(',')
@@ -12,11 +13,20 @@ const adminEmails = (process.env.ADMIN_EMAILS || '')
 
 export async function POST(request: NextRequest) {
   try {
+    const ip = getClientIp(request);
+    const limit = checkRateLimit(`register:${ip}`, 10, 10 * 60 * 1000);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: `Terlalu banyak percobaan pendaftaran. Coba lagi dalam ${limit.retryAfterSec} detik.` },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
-    const name = body?.name?.trim();
-    const nisn = body?.nisn?.trim();
-    const email = body?.email?.trim()?.toLowerCase();
-    const password = body?.password;
+    const name = asCleanString(body?.name, 120);
+    const nisn = asCleanString(body?.nisn, 30);
+    const email = asCleanString(body?.email, 150).toLowerCase();
+    const password = typeof body?.password === 'string' ? body.password : '';
 
     if (!email || !password) {
       return NextResponse.json(
@@ -39,7 +49,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (password.length < 6) {
+    if (password.length < 6 || password.length > 128) {
       return NextResponse.json(
         { error: 'Kata sandi minimal 6 karakter' },
         { status: 400 }
@@ -56,7 +66,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    // 60-second cooldown for OTP resend per email
+    const recentOtp = await OTP.findOne({
+      email,
+      createdAt: { $gt: new Date(Date.now() - 60 * 1000) },
+    });
+    if (recentOtp) {
+      return NextResponse.json(
+        { error: 'Kode OTP baru saja dikirim. Tunggu 60 detik sebelum mencoba lagi.' },
+        { status: 429 }
+      );
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
     const isAdmin = adminEmails.includes(email);
     const displayName = name || `Siswa (${nisn})`;
 
@@ -76,7 +98,6 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Generate & send 6-digit OTP via Email Bot
     await OTP.deleteMany({ email, verified: false });
     const code = generateOTP();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
@@ -86,6 +107,7 @@ export async function POST(request: NextRequest) {
       code,
       expiresAt,
       verified: false,
+      attempts: 0,
     });
 
     const isEmailConfigured =
@@ -102,7 +124,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    console.warn(`[SIPEDA OTP] Email SMTP belum dikonfigurasi. OTP untuk ${email}: ${code}`);
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(`[SIPEDA OTP] Email SMTP belum dikonfigurasi. OTP untuk ${email}: ${code}`);
+    }
     return NextResponse.json({
       success: true,
       message: `Pendaftaran berhasil. Kode OTP dikirim ke ${email}`,
