@@ -138,7 +138,7 @@ function VerifyOTPContent() {
 
   return (
     <AuthBackground>
-      <div className="rounded-2xl border border-gray-200 bg-white p-7 sm:p-9 shadow-xl">
+      <div className="rounded-[20px] border border-[#d5dae1] bg-[#f1f3f6] p-7 sm:p-8 shadow-[0_20px_44px_-24px_rgba(30,40,55,0.35)]">
         {/* School Logo Header */}
         <div className="flex flex-col items-center border-b border-gray-100 pb-6">
           <div className="relative h-16 w-16 overflow-hidden rounded-full border-2 border-gray-200 bg-gray-50 p-1 shadow-sm">

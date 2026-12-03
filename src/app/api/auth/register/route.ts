@@ -13,13 +13,21 @@ const adminEmails = (process.env.ADMIN_EMAILS || '')
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    const name = body?.name?.trim();
     const nisn = body?.nisn?.trim();
     const email = body?.email?.trim()?.toLowerCase();
     const password = body?.password;
 
-    if (!nisn || !email || !password) {
+    if (!email || !password) {
       return NextResponse.json(
-        { error: 'NISN, email, dan password wajib diisi' },
+        { error: 'Email dan kata sandi wajib diisi' },
+        { status: 400 }
+      );
+    }
+
+    if (!name && !nisn) {
+      return NextResponse.json(
+        { error: 'Nama lengkap wajib diisi' },
         { status: 400 }
       );
     }
@@ -33,7 +41,7 @@ export async function POST(request: NextRequest) {
 
     if (password.length < 6) {
       return NextResponse.json(
-        { error: 'Password minimal 6 karakter' },
+        { error: 'Kata sandi minimal 6 karakter' },
         { status: 400 }
       );
     }
@@ -43,23 +51,24 @@ export async function POST(request: NextRequest) {
     const existingUser = await User.findOne({ email });
     if (existingUser && existingUser.isVerified && existingUser.password) {
       return NextResponse.json(
-        { error: 'Email sudah terdaftar. Silakan masuk melalui halaman login.' },
+        { error: 'Email sudah terdaftar. Silakan masuk melalui tab Masuk.' },
         { status: 400 }
       );
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
     const isAdmin = adminEmails.includes(email);
+    const displayName = name || `Siswa (${nisn})`;
 
     if (existingUser) {
-      existingUser.nisn = nisn;
+      if (nisn) existingUser.nisn = nisn;
       existingUser.password = hashedPassword;
-      existingUser.name = `Siswa (${nisn})`;
+      existingUser.name = displayName;
       await existingUser.save();
     } else {
       await User.create({
-        name: `Siswa (${nisn})`,
-        nisn,
+        name: displayName,
+        nisn: nisn || undefined,
         email,
         password: hashedPassword,
         role: isAdmin ? 'admin' : 'siswa',
